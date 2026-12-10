@@ -365,13 +365,28 @@ class ServerMonitor(object):
     def __manageResetUpdate(self, timeNow, lastOrdinal, lastInst, lastClass, allRow):
         """
         update the reset code and change the running instance to reset
+
+        The entry is reset only while its row still holds the request that was read (allRow). If a workflow
+        was submitted for the entry in the meantime, the row holds that and it is left alone.
+        Returns False if the request is no longer there, so nothing was reset.
         """
         logger.info(
             "+ServerMonitor.__manageResetUpdate : starts for deposition %s lastClass %s lastInst %s lastOrdinal %r - allrow %r", allRow[1], lastClass, lastInst, lastOrdinal, allRow
         )
 
-        sql = "update communication set status = 'INIT', activity = 'INIT',actual_timestamp = " + str(timeNow) + " where ordinal = " + str(allRow[0])
+        sql = (
+            "update communication set status = 'INIT', activity = 'INIT',actual_timestamp = "
+            + str(timeNow)
+            + " where ordinal = "
+            + str(allRow[0])
+            + " and command = '"
+            + str(allRow[4])
+            + "' and upper(status) = 'PENDING'"
+        )
         nrow = self.__eUtil.runUpdateSQL(sql)
+        if nrow == 0:
+            logger.info("+ServerMonitor.__manageResetUpdate : %s no longer holds the %s request, not resetting it", allRow[1], allRow[4])
+            return False
 
         depID = allRow[1]
 
@@ -408,6 +423,7 @@ class ServerMonitor(object):
         _ok = self.__eUtil.runUpdateSQL(sql)  # noqa: F841
 
         logger.info("+ServerMonitor.__manageResetUpdate :  Set deposition %s  back to init (%s)\n", str(allRow[1]), str(nrow))
+        return True
 
     def __manageWaitingUpdate(self, timeNow, lastOrdinal, allRow):
         """
@@ -508,8 +524,8 @@ class ServerMonitor(object):
                     # This actually does the WF
                     # logger.flush()
                     self.__manageKillProcess(timeNow, lastOrdinal, allRow)
-                    self.__manageResetUpdate(timeNow, lastOrdinal, lastInst, lastClass, allRow)
-                    self.__markRunTest(allRow[1])
+                    if self.__manageResetUpdate(timeNow, lastOrdinal, lastInst, lastClass, allRow):
+                        self.__markRunTest(allRow[1])
 
                 elif allRow[4] == "waitWF":
                     logger.info("+ServerMonitor.__manageProcess :  resetting interface to waiting (waitWF)\n")
